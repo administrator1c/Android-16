@@ -1,5 +1,5 @@
 
-name: ANDROID CLOUD V2.0 - Android 16
+name: ANDROID CLOUD V3.1 FIX
 
 on:
   workflow_dispatch:
@@ -10,24 +10,66 @@ permissions:
 jobs:
   android16:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-
-      - name: Check CPU and RAM
-        run: |
-          lscpu
-          free -h
-          df -h
 
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-          ls -l /dev/kvm
+
+      - name: Check Hardware
+        run: |
+          lscpu
+          free -h
+          df -h
+
+      - name: Prepare Android Script
+        shell: bash
+        run: |
+          cat > android-test.sh <<'EOF'
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          mkdir -p output apps
+          adb wait-for-device
+          adb shell input keyevent 82
+
+          echo "ANDROID 16 READY"
+
+          adb shell getprop ro.build.version.release
+          adb shell cat /proc/meminfo
+          adb shell df -h
+
+          touch output/install.txt
+
+          shopt -s nullglob
+
+          for apk in app.apk apps/*.apk; do
+            if [ -f "$apk" ]; then
+              echo "Installing $apk"
+              if adb install -r "$apk"; then
+                echo "SUCCESS: $apk" >> output/install.txt
+              else
+                echo "FAILED: $apk" >> output/install.txt
+              fi
+            fi
+          done
+
+          adb shell pm list packages > output/packages.txt
+          adb shell getprop > output/system.txt
+          adb shell cat /proc/meminfo > output/ram.txt
+          adb exec-out screencap -p > output/android16.png
+          adb logcat -d > output/logcat.txt
+
+          echo "ANDROID TEST COMPLETED"
+          EOF
+
+          chmod +x android-test.sh
 
       - name: Start Android 16
         uses: reactivecircus/android-emulator-runner@v2
@@ -35,35 +77,19 @@ jobs:
           api-level: 36
           target: google_apis
           arch: x86_64
-          profile: pixel_7_pro
+          profile: pixel_6
           cores: 4
           ram-size: 8192M
           heap-size: 512M
           disk-size: 32768M
-          disable-animations: true
           emulator-boot-timeout: 900
+          disable-animations: true
           emulator-options: >-
             -no-window
             -gpu swiftshader_indirect
-            -noaudio
-            -no-boot-anim
             -no-snapshot
-          script: |
-            mkdir -p output
-            adb devices
-            adb shell input keyevent 82
-            adb shell getprop ro.build.version.release
-            adb shell cat /proc/meminfo
-            adb shell df -h
-
-            if [ -f app.apk ]; then
-              adb install -r app.apk
-            fi
-
-            adb exec-out screencap -p > output/android16.png
-            adb shell getprop > output/system.txt
-            adb shell cat /proc/meminfo > output/ram.txt
-            adb logcat -d > output/logcat.txt
+            -no-boot-anim
+          script: bash android-test.sh
 
       - name: Export Android Results
         if: always()
